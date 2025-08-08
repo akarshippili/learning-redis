@@ -12,9 +12,10 @@ import akka.util.ByteString
 import scala.concurrent.{ExecutionContext, Future}
 import scala.util.{Failure, Success}
 import scala.io.StdIn
+import scala.util.Random
 
 // Database models
-case class User(id: Int, name: String, email: String, createdAt: java.sql.Timestamp)
+case class UserWithTimeStamp(id: Int, name: String, email: String, createdAt: java.sql.Timestamp)
 
 object DatabaseExample extends App {
   implicit val actorSystem: ActorSystem = ActorSystem("DatabaseExample")
@@ -25,9 +26,9 @@ object DatabaseExample extends App {
 
   // Simulated database service with realistic latency
   class DatabaseService {
-    private var users = Map[Int, User](
-      1 -> User(1, "John Doe", "john@example.com", new java.sql.Timestamp(System.currentTimeMillis() - 86400000)),
-      2 -> User(2, "Jane Smith", "jane@example.com", new java.sql.Timestamp(System.currentTimeMillis() - 43200000))
+    private var users = Map[Int, UserWithTimeStamp](
+      1 -> UserWithTimeStamp(1, "John Doe", "john@example.com", new java.sql.Timestamp(System.currentTimeMillis() - 86400000)),
+      2 -> UserWithTimeStamp(2, "Jane Smith", "jane@example.com", new java.sql.Timestamp(System.currentTimeMillis() - 43200000))
     )
     private var nextId = 3
 
@@ -40,9 +41,9 @@ object DatabaseExample extends App {
     }
 
     // Create user with non-blocking database operation
-    def createUser(name: String, email: String): Future[User] = {
+    def createUser(name: String, email: String): Future[UserWithTimeStamp] = {
       val now = new java.sql.Timestamp(System.currentTimeMillis())
-      val user = User(nextId, name, email, now)
+      val user = UserWithTimeStamp(nextId, name, email, now)
       
       simulateDbLatency {
         users = users + (nextId -> user)
@@ -52,17 +53,17 @@ object DatabaseExample extends App {
     }
 
     // Get user by ID with non-blocking database operation
-    def getUserById(id: Int): Future[Option[User]] = {
+    def getUserById(id: Int): Future[Option[UserWithTimeStamp]] = {
       simulateDbLatency(users.get(id))
     }
 
     // Get all users with streaming support
-    def getAllUsers(): Future[List[User]] = {
+    def getAllUsers(): Future[List[UserWithTimeStamp]] = {
       simulateDbLatency(users.values.toList)
     }
 
     // Stream users with pagination for large datasets
-    def streamUsers(limit: Int = 100, offset: Int = 0): Source[User, akka.NotUsed] = {
+    def streamUsers(limit: Int = 100, offset: Int = 0): Source[UserWithTimeStamp, akka.NotUsed] = {
       val userList = users.values.toList.drop(offset).take(limit)
       Source(userList)
         .mapAsync(parallelism = 1) { user =>
@@ -71,7 +72,7 @@ object DatabaseExample extends App {
     }
 
     // Search users with streaming
-    def searchUsers(searchTerm: String): Source[User, akka.NotUsed] = {
+    def searchUsers(searchTerm: String): Source[UserWithTimeStamp, akka.NotUsed] = {
       val matchingUsers = users.values.filter(_.name.toLowerCase.contains(searchTerm.toLowerCase)).toList
       Source(matchingUsers)
         .mapAsync(parallelism = 1) { user =>
@@ -80,13 +81,13 @@ object DatabaseExample extends App {
     }
 
     // Batch operations with transaction simulation
-    def createUsersBatch(userRequests: List[(String, String)]): Future[List[User]] = {
+    def createUsersBatch(userRequests: List[(String, String)]): Future[List[UserWithTimeStamp]] = {
       val now = new java.sql.Timestamp(System.currentTimeMillis())
       
       // Simulate transaction with longer delay for batch operations
       simulateDbLatency(
         userRequests.map { case (name, email) =>
-          val user = User(nextId, name, email, now)
+          val user = UserWithTimeStamp(nextId, name, email, now)
           users = users + (nextId -> user)
           nextId += 1
           user
@@ -99,7 +100,7 @@ object DatabaseExample extends App {
   val dbService = new DatabaseService()
 
   // Akka Streams flow for processing user requests with backpressure
-  val userProcessingFlow: Flow[(String, String), User, akka.NotUsed] = {
+  val userProcessingFlow: Flow[(String, String), UserWithTimeStamp, akka.NotUsed] = {
     Flow[(String, String)]
       .mapAsync(parallelism = 4) { case (name, email) => // Limit concurrent database operations
         log.info(s"Processing user creation request: $name")
@@ -234,14 +235,15 @@ object DatabaseExample extends App {
         .map(i => s"User $i")
         .mapAsync(parallelism = 10) { name =>
           // Simulate fast database operations
-          simulateDbLatency(name, 5)
+          log.info(s"Processing user $name, time: ${System.currentTimeMillis()}")
+          simulateDbLatency(name, Random.nextInt(1000))
         }
       
       // Slow consumer that processes one item at a time
       val slowConsumer = Flow[String]
-        .mapAsync(parallelism = 1) { name =>
+        .mapAsync(parallelism = 3) { name =>
           // Simulate slow processing
-          simulateDbLatency(s"Processed: $name", 100)
+          simulateDbLatency(s"Processed: $name", 1000)
         }
       
       val backpressureStream = fastProducer
